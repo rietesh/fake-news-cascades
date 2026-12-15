@@ -33,9 +33,10 @@ nav[hidden]{display:none}
 .deckbar{display:flex;gap:8px;align-items:center;margin-left:auto;flex-wrap:wrap} .deckbar span{font-size:14px;color:var(--ink2);min-width:52px;text-align:center}
 .pages .deckbar button{padding:8px 14px} .pages .deckbar button:disabled{opacity:.4;cursor:default}
 .pages .deckbar .go{background:var(--fake-dark);border-color:var(--fake-dark);color:#fff}
-body.deck header{display:none} body.deck main{max-width:none;padding:8px 32px 12px}
-#slides img{display:block;margin:0 auto;width:min(100%,calc((100vh - 90px)*16/9));aspect-ratio:16/9;background:#fff;border-radius:8px;cursor:pointer}
-main{padding:20px 32px 40px;max-width:1400px}
+body.deck header{display:none} body.deck main{padding:8px 32px 12px}
+#slides img{display:block;margin:0 auto;width:min(100%,calc((100vh/var(--z,1) - 90px)*16/9));aspect-ratio:16/9;background:#fff;border-radius:8px;cursor:pointer}
+main{padding:20px 32px 40px}
+header,nav,main{zoom:var(--z,1)}     /* --z grows on large screens, see fitScreen */
 section[hidden]{display:none}
 .banner{background:#FFF3D6;border:1px solid #E9CF8A;color:#5A4500;padding:8px 14px;margin:14px 32px 0;border-radius:6px;font-size:14px}
 .controls{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:end;margin-bottom:14px}
@@ -50,7 +51,7 @@ select{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background
 .stage.fake h2{color:var(--fake)} .stage.real h2{color:var(--real)}
 .sub{color:var(--ink2);font-size:13px;margin:0}
 svg.tree{width:100%;height:auto;display:block}
-@media (min-width:1101px){#compare svg.tree{max-height:max(340px,calc(100vh - 335px))} #simulate svg.tree{max-height:max(380px,calc(100vh - 190px))}}  /* whole tree visible without scrolling */
+@media (min-width:1101px){#compare svg.tree{max-height:max(340px,calc(100vh/var(--z,1) - 335px))} #simulate svg.tree{max-height:max(380px,calc(100vh/var(--z,1) - 190px))}}  /* whole tree visible without scrolling */
 .facts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:6px}
 .facts div{font-size:12px;color:var(--ink2)} .facts b{display:block;font:600 20px var(--serif);color:var(--ink)}
 .legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--ink2);margin-top:12px}
@@ -196,6 +197,9 @@ function unpack(D){
 const raw = Uint8Array.from(atob(window.CASCADE_DATA.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
 const ALL = await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).json(), SETS = new Map(ALL.sets.map(D => [D.meta.dataset, D])), ready = new Set();
 let timer = null;
+// The layout is drawn for a laptop. On a bigger screen or projector, scale everything up so it fills the space.
+const fitScreen = () => document.documentElement.style.setProperty("--z", Math.max(1, Math.min(innerWidth / 1500, innerHeight / 700, 3)).toFixed(3));
+addEventListener("resize", fitScreen); fitScreen();
 const pressed = (sel, attr, on) => document.querySelectorAll(sel).forEach(b => on(b) ? b.setAttribute(attr, attr === "aria-current" ? "page" : "true") : attr === "aria-current" ? b.removeAttribute(attr) : b.setAttribute(attr, "false"));
 function showTab(id){
   pressed("#tabs button", "aria-selected", b => b.dataset.tab === id);
@@ -249,7 +253,7 @@ function showSlide(i){
   deckBar(true);
 }
 function goLive(d){
-  openPage(d.page); scrollTo(0, $("#pages").previousElementSibling.previousElementSibling.offsetHeight);     // title scrolls away, buttons stay
+  openPage(d.page); scrollTo(0, $("#pages").getBoundingClientRect().top + scrollY);     // title scrolls away, buttons stay
   const set = (sel, v) => { $(sel).value = v; };
   if (d.page === "datasets") $("#grid").closest(".finding").scrollIntoView();
   else if (d.sim) { set("#simPick", d.sim); set("#strategy", "outdeg"); set("#k", 0); set("#p", 1); $("#tabs [data-tab=simulate]").click(); }
