@@ -79,7 +79,8 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
 .grid td{border:0;padding:6px} .grid td.c{text-align:center;border-radius:4px;font-variant-numeric:tabular-nums;color:var(--ink2);width:9%} .grid td.c.sig{font-weight:700;color:var(--ink)}
 .grid td.c:focus-visible{outline:3px solid var(--pick)} .grid tr.q td{font-weight:600;padding-top:14px;color:var(--ink)} .grid .gap{width:14px}
 .scale{display:inline-block;width:150px;height:10px;border-radius:2px;vertical-align:middle;margin:0 8px}
-.finding{scroll-margin-top:76px} .finding ul{margin:0;padding-left:20px;max-width:78ch} .finding li{margin-bottom:6px} .finding h3{font:600 15px var(--sans);margin:14px 0 4px}
+.finding{scroll-margin-top:76px} .steps{margin:0;padding-left:22px;max-width:80ch} .steps li{margin-bottom:6px} .why{margin:0;padding-left:20px} .why li{margin-bottom:8px}
+.work td{vertical-align:top} .work td.num{text-align:right} #methods .two{gap:24px} #methods .finding{overflow-x:auto} .finding ul{margin:0;padding-left:20px;max-width:78ch} .finding li{margin-bottom:6px} .finding h3{font:600 15px var(--sans);margin:14px 0 4px}
 .tip{position:fixed;pointer-events:none;background:var(--ink);color:#fff;font-size:12px;padding:6px 8px;border-radius:5px;opacity:0}
 @media (max-width:900px){.two{grid-template-columns:1fr}}
 @media (max-width:1100px){.sim{grid-template-columns:1fr}.pair{grid-template-columns:1fr}}
@@ -97,6 +98,7 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
   <button data-page="politifact">PolitiFact Explorer</button>
   <button data-page="gossipcop">GossipCop Explorer</button>
   <button data-page="datasets">GossipCop vs PolitiFact</button>
+  <button data-page="methods">How we tested</button>
   <div class="deckbar" id="deckbar" hidden>
     <button class="go" id="goLive"></button>
     <button id="prevSlide" aria-label="Previous slide">‹ Previous</button><span id="slideNo" aria-live="polite"></span><button id="nextSlide" aria-label="Next slide">Next ›</button>
@@ -153,6 +155,7 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
 
 <section id="findings" hidden></section>
 <section id="datasets" hidden></section>
+<section id="methods" hidden></section>
 <section id="slides" hidden><img id="slideImg" alt=""></section>
 </main>
 <div class="tip" id="tip"></div>
@@ -208,10 +211,11 @@ function showTab(id){
 function openPage(page){
   clearInterval(timer); tip.style.opacity = 0;
   pressed("#pages button", "aria-current", b => b.dataset.page === page);
-  $("#tabs").hidden = page === "datasets" || page === "slides";
+  $("#tabs").hidden = ["datasets", "slides", "methods"].includes(page);
   document.body.classList.toggle("deck", page === "slides");
   if (SLIDES.length) deckBar(page === "slides");
   if (page === "slides") { showTab("slides"); return; }
+  if (page === "methods") { showTab("methods"); methods(); $("#lede").textContent = "How each result was calculated, with worked examples."; return; }
   if (page === "datasets") {
     showTab("datasets");
     $("#lede").textContent = "What the two datasets agree on, and where they differ.";
@@ -221,6 +225,146 @@ function openPage(page){
   if (!ready.has(page)) { unpack(D); ready.add(page); }
   D.datasets = ALL.compare;
   showTab("compare"); explore(D);
+}
+
+// ---------- How we tested: worked examples, recomputed here from the same data ----------
+const erfc = x => { const t = 1 / (1 + .5 * x); return t * Math.exp(-x * x - 1.26551223 + t * (1.00002368 + t * (.37409196 + t * (.09678418 + t * (-.18628806 + t * (.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-.82215223 + t * .17087277))))))))); };
+const upper = z => z < 0 ? 1 - upper(-z) : .5 * erfc(z / Math.SQRT2);       // chance a standard normal exceeds z
+function mannWhitney(f, r){                         // as scipy.stats.mannwhitneyu: two-sided, normal approximation, tie and continuity corrections
+  const all = [...f.map(v => ({v, fake: 1})), ...r.map(v => ({v, fake: 0}))].sort((a, b) => a.v - b.v), n = all.length;
+  let ties = 0, groups = 0;
+  for (let i = 0; i < n;) { let j = i; while (j + 1 < n && all[j + 1].v === all[i].v) j++;
+    for (let k = i; k <= j; k++) all[k].rank = (i + j) / 2 + 1;
+    const t = j - i + 1; ties += t ** 3 - t; if (t > 1) groups++; i = j + 1; }
+  const n1 = f.length, n2 = r.length, R1 = d3.sum(all, a => a.fake ? a.rank : 0), U1 = R1 - n1 * (n1 + 1) / 2;
+  const U = Math.max(U1, n1 * n2 - U1), mu = n1 * n2 / 2, sd = Math.sqrt(n1 * n2 / 12 * ((n + 1) - ties / (n * (n - 1))));
+  const z = (U - mu - .5) / sd;
+  return {all, n1, n2, R1, U1, mu, sd, z, groups, p: Math.min(1, 2 * upper(z)), r: 2 * U1 / (n1 * n2) - 1};
+}
+const MEASURES = ["size", "depth", "structural_virality", "share_beyond_hop1"];
+let methodsDrawn = false;
+function methods(){
+  if (methodsDrawn) return; methodsDrawn = true;
+  for (const D of SETS.values()) if (!ready.has(D.meta.dataset)) { unpack(D); ready.add(D.meta.dataset); }
+  const M = $("#methods"), num = d3.format(","), pc = d3.format(".0%"), f2 = d3.format(".2f"), f3 = d3.format(".3f"), sg = v => d3.format("+.2f")(v).replace("-", "−");
+  const LABEL = {politifact: "PolitiFact", gossipcop: "GossipCop"};
+
+  // 1. one small story, measured by hand
+  const P = SETS.get("politifact"), c = P.cascades.find(c => c.id === 7) || P.cascades.slice().sort((a, b) => a.n - b.n).find(c => d3.max(c.depth) >= 3);
+  const n = c.n, users = n - 1, name = i => i ? String.fromCharCode(64 + i) : "Story", hops = d3.max(c.depth);
+  const perHop = d3.range(1, hops + 1).map(h => c.depth.filter(d => d === h).length), top = d3.range(1, n).reduce((a, b) => c.reach[b] > c.reach[a] ? b : a, 1);
+  const terms = d3.range(1, n).map(v => [v, c.reach[v] * (n - c.reach[v])]), wiener = d3.sum(terms, t => t[1]), pairs = n * (n - 1) / 2;
+  const order = []; (function walk(v){ order.push(v); d3.range(n).filter(w => c.parent[w] === v).forEach(walk); })(0);
+  const leaves = order.filter(v => !c.outdeg[v]), row = new Array(n);
+  (function y(v){ const kids = d3.range(n).filter(w => c.parent[w] === v); row[v] = kids.length ? d3.mean(kids.map(y)) : leaves.indexOf(v); return row[v]; })(0);
+  const W = 560, H = 40 + leaves.length * 34, X = h => 40 + h * (W - 80) / hops, Y = v => 24 + row[v] * 34;
+  const tree = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto" role="img" aria-label="Sharing tree of story ${c.id}">` +
+    d3.range(hops + 1).map(h => `<text x="${X(h)}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--ink2)">${h ? "hop " + h : ""}</text>`).join("") +
+    d3.range(1, n).map(v => `<line x1="${X(c.depth[c.parent[v]])}" y1="${Y(c.parent[v])}" x2="${X(c.depth[v])}" y2="${Y(v)}" stroke="#7F899E" stroke-width="1.5"/>`).join("") +
+    d3.range(n).map(v => `<circle cx="${X(c.depth[v])}" cy="${Y(v)}" r="${v ? 11 : 13}" fill="${v ? (v === top ? "var(--fake)" : "var(--real)") : "var(--ink)"}"/><text x="${X(c.depth[v])}" y="${Y(v) + 4}" text-anchor="middle" font-size="${v ? 11 : 8}" font-weight="600" fill="#fff">${v ? name(v) : "S"}</text>`).join("") + "</svg>";
+  const nodeRows = d3.range(1, n).map(v => `<tr><td><b>${name(v)}</b></td><td>${name(c.parent[v])}</td><td class="num">${c.depth[v]}</td><td class="num">${c.outdeg[v]}</td><td class="num">${c.reach[v]}</td><td class="num">${c.reach[v]} × ${n - c.reach[v]} = ${c.reach[v] * (n - c.reach[v])}</td></tr>`).join("");
+  const expHalf = d3.sum(d3.range(1, n), v => .5 ** c.depth[v]);
+
+  // 2. the test, on a measure the reader picks
+  const opts = (list, f) => list.map(v => `<option value="${v}">${f(v)}</option>`).join("");
+  M.innerHTML = `
+  <h2 class="lead">How we tested: worked examples</h2>
+  <p class="leadp">Every result on this site comes from the same four moves. Each number below is recalculated in your browser from the same data, so you can check it against the Findings tables.</p>
+  <div class="finding"><h2>The method in four moves</h2><ol class="steps">
+    <li><b>Turn each story into a tree.</b> The story sits at the centre. Each person who shared it hangs off whoever they shared it from.</li>
+    <li><b>Measure every tree.</b> 22 numbers per story, such as how many people shared it, how many hops it travelled, and how much of it ran through one user.</li>
+    <li><b>Compare fake with real, one measure at a time.</b> A Mann–Whitney U test asks whether one group tends to score higher. A Holm correction allows for running many tests, and an effect size r says how big the gap is.</li>
+    <li><b>Repeat in four fairer steps.</b> All stories, then the same years, then without accounts that share everything, then pairs of equal size.</li></ol></div>
+
+  <div class="finding"><h2>Worked example 1: measuring one story</h2>
+    <p>A real PolitiFact story (story ${c.id}) with only ${users} sharers, small enough to work out by hand. Letters are sharers. <span style="color:var(--fake);font-weight:600">${name(top)}</span> is the user whose share reached the most people.</p>
+    <div class="two" style="align-items:start;margin:0">${tree}
+    <table><thead><tr><th>User</th><th>Shared from</th><th>Hop</th><th>Re-shares</th><th>Reach (self + below)</th><th>Reach × rest</th></tr></thead><tbody>${nodeRows}</tbody></table></div>
+    <table class="work"><thead><tr><th>Measure</th><th>Working</th><th>Result</th></tr></thead><tbody>
+      <tr><td>Users who shared</td><td>Count the sharers</td><td class="num">${users}</td></tr>
+      <tr><td>Longest re-share chain</td><td>The deepest path: ${(p => { const path = []; for (let v = c.depth.indexOf(hops); v >= 0; v = c.parent[v]) path.unshift(name(v)); return path.join(" → "); })()}</td><td class="num">${hops} hops</td></tr>
+      <tr><td>Most users at one hop</td><td>Users per hop: ${perHop.join(", ")}</td><td class="num">${d3.max(perHop)}</td></tr>
+      <tr><td>Share beyond the first hop</td><td>${users - perHop[0]} of ${users} sharers got it from another user, not the story</td><td class="num">${pc((users - perHop[0]) / users)}</td></tr>
+      <tr><td>Reach that runs through the top user</td><td>${name(top)} and everyone below: ${c.reach[top]} of ${users}</td><td class="num">${pc(c.reach[top] / users)}</td></tr>
+      <tr><td>Structural virality</td><td>Average distance between every pair of the ${n} points (story included). On a tree that is the sum of the last column, ${wiener}, divided by the ${pairs} pairs</td><td class="num">${f3(wiener / pairs)}</td></tr>
+      <tr><td>Expected reach at p = 0.5</td><td>Each re-share happens half the time, so a user ${"h"} hops out is reached with chance 0.5<sup>h</sup>: ${perHop.map((k, i) => `${k} × 0.5<sup>${i + 1}</sup>`).join(" + ")}</td><td class="num">${f2(expHalf)} of ${users}</td></tr>
+    </tbody></table>
+    <p class="hint">Our pipeline gives the same: structural virality ${f3(c.metrics.structural_virality)}, share beyond hop 1 ${pc(c.metrics.share_beyond_hop1)}.</p></div>
+
+  <div class="finding"><h2>Which test, and why</h2>
+    <p>For each measure we have two groups of stories, fake and real, and we ask: does one group tend to score higher? We used the <b>Mann–Whitney U test</b> (also called the Wilcoxon rank-sum test), two-sided, at the 5% level.</p>
+    <div class="controls" style="margin:8px 0"><label>Dataset<select id="mDs">${opts([...SETS.keys()], k => LABEL[k] || k)}</select></label><label>Measure<select id="mMeasure">${opts(MEASURES, k => NAMES[k])}</select></label></div>
+    <div class="two" style="margin:0"><div id="mHist"></div>
+    <ul class="why">
+      <li><b>The numbers are lopsided.</b> Most stories are small and a few are huge, as the chart shows. A t-test compares means, and a handful of big stories pull the mean far from the typical story.</li>
+      <li><b>It compares ranks, not raw values.</b> One story with 496 shares counts as "the largest", no more. Outliers cannot dominate.</li>
+      <li><b>One test for every measure.</b> Counts, percentages, hours and virality scores all work the same way, with no assumption about their shape.</li>
+      <li><b>The groups are independent and unequal.</b> Each story is in one group only, and the groups can differ in size (143 fake against 33 real since 2016).</li>
+      <li><b>Two-sided,</b> because a gap in either direction would matter. PolitiFact even shows some gaps in the opposite direction to the hypotheses.</li></ul></div>
+    <p class="hint">Not used: the <b>t-test</b> (needs roughly bell-shaped data), the <b>chi-square test</b> (for categories, not measurements), and a <b>paired test</b> (fake and real stories are not natural pairs; even in the equal-size step we compare the two groups with Mann–Whitney).</p></div>
+
+  <div class="finding"><h2>Worked example 2: the Mann–Whitney U test, step by step</h2><div id="mTest"></div></div>
+
+  <div class="finding"><h2>Worked example 3: correcting for many tests (Holm)</h2>
+    <p>At the 5% level, one test in 20 can look significant by luck. We ran several measures for each research question, so we used the <b>Holm–Bonferroni correction</b> within each table. Sort the p-values from smallest to largest, multiply the smallest by the number of tests, the next by one fewer, and so on. An adjusted value can never be smaller than the one above it.</p><div id="mHolm"></div></div>
+
+  <div class="finding"><h2>Effect size: how big is the gap?</h2>
+    <p>A p-value only says a gap is unlikely to be luck. With 5,464 GossipCop stories even a tiny gap gets a small p-value, so we also report the <b>rank-biserial correlation r</b>. It comes straight from U: r = 2U / (n<sub>fake</sub> × n<sub>real</sub>) − 1.</p>
+    <table class="work" style="max-width:720px"><thead><tr><th>r</th><th>Meaning</th></tr></thead><tbody>
+      <tr><td class="num">+1</td><td>Every fake story scores higher than every real one</td></tr>
+      <tr><td class="num">0</td><td>A random fake story is as likely to be higher as lower</td></tr>
+      <tr><td class="num">−1</td><td>Every real story scores higher</td></tr></tbody></table>
+    <p class="hint">A rough guide: around 0.1 is small, 0.3 medium and 0.5 large. r also equals the chance that a random fake story scores higher, minus the chance that it scores lower.</p></div>
+
+  <div class="finding"><h2>Worked example 4: the four fairer steps</h2>
+    <p>The same test is run again after each step. Each step keeps the ones before it.</p>
+    <table class="work"><thead><tr><th>Step</th><th>What changes</th><th>Why</th></tr></thead><tbody>
+      <tr><td><b>All stories</b></td><td>Nothing</td><td>The raw comparison</td></tr>
+      <tr><td><b>Same era</b></td><td>Keep stories whose first tweet is in 2016 or later</td><td>Many real PolitiFact stories are years older than the fake ones, and Twitter changed over time</td></tr>
+      <tr><td><b>No prolific accounts</b></td><td>Remove accounts seen in 10 or more stories, and whatever spread through them</td><td>A few accounts share almost every GossipCop story, so they shape the groups</td></tr>
+      <tr><td><b>Equal size</b></td><td>Pair each story with one from the other group within 10% of its size, then test the pairs. Repeated with 20 random pairings: average r, median p</td><td>Many measures depend on size, so a size gap can masquerade as a shape gap</td></tr></tbody></table>
+    <div id="mSteps"></div></div>
+
+  <div class="finding"><h2>The other two methods</h2><div class="two" style="margin:0">
+    <div><h3>Early warning: can spread flag a fake?</h3><p>A <b>logistic regression</b> sees only the shape of the first hops (number of users, depth, share beyond hop 1, and how similar the sharers are). We score it with <b>ROC-AUC</b> under 5-fold cross-validation, repeated 5 times, so it is always tested on stories it did not learn from. AUC 0.5 is guessing and 1.0 is perfect.</p></div>
+    <div><h3>Interventions: what if a user had been removed?</h3><p>We delete a user and everyone who got the story only through them, then count who is left. With p below 1, each re-share happens with chance p, so a user h hops out is reached with chance p<sup>h</sup>. On a tree this gives the expected reach exactly, with no random simulation, as in worked example 1.</p></div></div></div>`;
+
+  // histogram, the full test and Holm for the picked dataset and measure
+  function draw(){
+    const D = SETS.get($("#mDs").value), m = $("#mMeasure").value, LAB = LABEL[D.meta.dataset];
+    const f = D.cascades.filter(c => c.fake).map(c => c.metrics[m]), r = D.cascades.filter(c => !c.fake).map(c => c.metrics[m]);
+    const T = mannWhitney(f, r), saved = D.rq1.stats.find(s => s.metric === m), name = NAMES[m].toLowerCase();
+    const x = d3.scaleLinear(d3.extent([...f, ...r]), [40, 500]).nice(), bins = d3.bin().domain(x.domain()).thresholds(24);
+    const panel = (vals, col, label, y0) => { const b = bins(vals), y = d3.scaleLinear([0, d3.max(b, d => d.length)], [y0 + 84, y0 + 24]);
+      return b.map(d => `<rect x="${x(d.x0) + 1}" width="${Math.max(0, x(d.x1) - x(d.x0) - 2)}" y="${y(d.length)}" height="${y(0) - y(d.length)}" fill="${col}" rx="1.5"/>`).join("") +
+        `<line x1="${x(d3.median(vals))}" x2="${x(d3.median(vals))}" y1="${y0 + 18}" y2="${y0 + 86}" stroke="var(--ink)" stroke-width="2"/><line x1="${x(d3.mean(vals))}" x2="${x(d3.mean(vals))}" y1="${y0 + 18}" y2="${y0 + 86}" stroke="var(--ink)" stroke-width="2" stroke-dasharray="4 3"/>
+         <text x="40" y="${y0 + 12}" font-size="12" font-weight="600" fill="${col}">${label}: median ${fmt(d3.median(vals))}, mean ${fmt(d3.mean(vals))}</text>`; };
+    $("#mHist").innerHTML = `<svg viewBox="0 0 520 210" style="width:100%;height:auto" role="img" aria-label="Distribution of ${name}, fake and real">${panel(f, "var(--fake)", "Fake", 0)}${panel(r, "var(--real)", "Real", 100)}` +
+      x.ticks(6).map(t => `<text x="${x(t)}" y="206" text-anchor="middle" font-size="11" fill="var(--ink2)">${fmt(t)}</text>`).join("") + `</svg><p class="hint">${LAB}, ${name}, all stories. Solid line: median. Dashed: mean.</p>`;
+    const show = list => list.map(a => `<tr><td class="num">${fmt(a.v)}</td><td style="color:var(--${a.fake ? "fake" : "real"});font-weight:600">${a.fake ? "Fake" : "Real"}</td><td class="num">${fmt(a.rank)}</td></tr>`).join("");
+    const N = T.n1 + T.n2, chance = T.U1 / (T.n1 * T.n2);
+    $("#mTest").innerHTML = `<p>${LAB}, <b>${name}</b>, all stories: ${num(T.n1)} fake and ${num(T.n2)} real. Change the dataset or measure above and every step updates.</p>
+      <div class="two" style="margin:0;align-items:start"><div><h3>Step 1. Rank all ${num(N)} stories together</h3><p class="hint">From smallest (rank 1) to largest (rank ${num(N)}). Equal values share the average of their ranks${T.groups ? `: ${num(T.groups)} groups of ties here` : ""}.</p>
+        <table class="work"><thead><tr><th>Value</th><th>Group</th><th>Rank</th></tr></thead><tbody>${show(T.all.slice(0, 4))}<tr><td colspan="3" class="hint">… ${num(N - 8)} more …</td></tr>${show(T.all.slice(-4))}</tbody></table></div>
+      <table class="work"><thead><tr><th>Step</th><th>Working</th><th>Result</th></tr></thead><tbody>
+        <tr><td>2. Add up the fake stories' ranks</td><td>R<sub>fake</sub></td><td class="num">${num(T.R1)}</td></tr>
+        <tr><td>3. Turn it into U</td><td>U = R<sub>fake</sub> − n<sub>fake</sub>(n<sub>fake</sub> + 1)/2 = ${num(T.R1)} − ${num(T.n1 * (T.n1 + 1) / 2)}</td><td class="num">${num(T.U1)}</td></tr>
+        <tr><td>What U means</td><td>Of all ${num(T.n1 * T.n2)} fake–real pairs, the share where the fake story is higher (ties count half)</td><td class="num">${pc(chance)}</td></tr>
+        <tr><td>4. What U would be with no difference</td><td>Half of all pairs: ${num(T.n1)} × ${num(T.n2)} / 2</td><td class="num">${num(T.mu)}</td></tr>
+        <tr><td>5. How much U varies by luck</td><td>Standard deviation, corrected for ties</td><td class="num">${fmt(T.sd)}</td></tr>
+        <tr><td>6. Distance from "no difference"</td><td>z = (|U − ${num(T.mu)}| − 0.5) / ${fmt(T.sd)}</td><td class="num">${f2(T.z)}</td></tr>
+        <tr><td>7. p-value</td><td>Chance of a gap at least this big, in either direction, if there were none</td><td class="num">${fmtP(T.p)}</td></tr>
+        <tr><td>8. Effect size</td><td>r = 2 × ${num(T.U1)} / ${num(T.n1 * T.n2)} − 1</td><td class="num">${sg(T.r)}</td></tr></tbody></table></div>
+      <p class="hint">Our Python pipeline (scipy) gives p ${fmtP(saved.p)} and r ${sg(saved.effect_r)}. ${T.p < .05 ? `The gap is unlikely to be luck before correcting for many tests; ${saved.p_holm < .05 ? "it stays clear after the Holm correction" : "it is no longer clear after the Holm correction"}.` : "The gap could easily be luck."} ${chance > .5 ? "Fake stories tend to score higher." : chance < .5 ? "Real stories tend to score higher." : ""}</p>`;
+    const st = D.rq1.stats.slice().sort((a, b) => a.p - b.p); let run = 0;
+    $("#mHolm").innerHTML = `<table class="work"><thead><tr><th>Measure (${LAB}, shape, all stories)</th><th>p</th><th>× tests left</th><th>Adjusted p</th><th>Clear at 5%?</th></tr></thead><tbody>` +
+      st.map((s, i) => { run = Math.max(run, Math.min(1, (st.length - i) * s.p)); return `<tr${s.metric === m ? ' style="background:#FFF3D6"' : ""}><td>${NAMES[s.metric]}</td><td class="num">${fmtP(s.p)}</td><td class="num">× ${st.length - i}</td><td class="num">${fmtP(run)}</td><td class="verdict ${run < .05 ? "yes" : "no"}">${run < .05 ? "Yes" : "No"}</td></tr>`; }).join("") + "</tbody></table>";
+    const steps = ALL.compare?.[D.meta.dataset]?.steps.filter(s => s.metric === m && s.rq === "rq1");
+    const STEPNAME = {all: "All stories", era: "Same era", accounts: "+ no prolific accounts", size: "+ equal size"};
+    $("#mSteps").innerHTML = steps?.length ? `<table class="work" style="max-width:760px"><thead><tr><th>${LAB}, ${name}</th><th>Fake stories</th><th>Real stories</th><th>Median fake / real</th><th>r</th><th>Adjusted p</th></tr></thead><tbody>` +
+      steps.map(s => `<tr><td>${STEPNAME[s.step]}</td><td class="num">${num(Math.round(s.n_fake))}</td><td class="num">${num(Math.round(s.n_real))}</td><td class="num">${fmt(s.median_fake)} / ${fmt(s.median_real)}</td><td class="num">${sg(s.effect_r)}</td><td class="num">${fmtP(s.p_holm)}</td></tr>`).join("") + "</tbody></table>" : "";
+  }
+  $("#mDs").onchange = $("#mMeasure").onchange = draw; draw();
 }
 
 // ---------- slides: each can open the matching live view, already set up ----------
