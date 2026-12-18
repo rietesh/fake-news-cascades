@@ -656,7 +656,78 @@ function explore(D){
   }).join("");
   const own = D.datasets?.[D.meta.dataset], busy = own?.facts.concentration;
   const feedNote = busy && Math.max(busy.fake.top_share, busy.real.top_share) > .3 ? `<div class="finding"><h2>Read this first</h2><p>The 100 busiest accounts do ${pct(busy.real.top_share)} of all sharing in real stories and ${pct(busy.fake.top_share)} in fake ones. Most differences in the tables below come from those accounts and vanish without them. The “GossipCop vs PolitiFact” page shows what is left.</p></div>` : "";
-  F.innerHTML = feedNote + `
+  // ---------- look up one measure: hypothesis, test result at every fair step, and what it means ----------
+  const BELIEFS = [
+    ["rq1", "Shape of the spread", "fake news spreads deeper and more virally", {size: 1, depth: 1, max_breadth: 1, branching: 1, structural_virality: 1, root_share: -1, share_beyond_hop1: 1}],
+    ["rq2", "Like-minded users", "fake news travels through like-minded users (an echo chamber)", {edge_similarity: 1, cohesion: 1, edge_excess: 1, dominant_cluster_share: 1, cluster_entropy: -1}],
+    ["rq3", "Super-spreaders", "fake news relies on a few super-spreaders", {gini_reshares: 1, top_user_reshare_share: 1, top_user_reach_share: 1, users_with_reshares: -1, reach_left_top5: -1}],
+    ["speed", "Speed", "fake news spreads faster", {tweets_24h: 1, share_24h: 1, hours_to_10: -1, hours_to_half: -1, busiest_24h_share: 1}]];
+  const DESC = {
+    size: "the number of people who shared the story", depth: "the most hops from the story to any sharer", max_breadth: "the largest number of sharers at any one hop",
+    branching: "the average re-shares, over the story and every user re-shared at least once", structural_virality: "the average number of hops between every pair of points in the tree",
+    root_share: "the share of sharers who shared straight from the story", share_beyond_hop1: "the share of sharers who got the story from another user",
+    edge_similarity: "how similar each re-sharer is to the person they shared from", cohesion: "how similar all the story's sharers are to each other",
+    edge_excess: "how much more similar re-sharers are to who they shared from than to the story's other sharers", dominant_cluster_share: "the share of sharers from the story's most common preference group",
+    cluster_entropy: "how evenly sharers spread over the preference groups (1 = fully mixed)", gini_reshares: "how unequal re-shares are across sharers (0 = equal)",
+    top_user_reshare_share: "the most re-shares by one user, as a share of all sharers", top_user_reach_share: "the share of sharers reached through the single top user",
+    users_with_reshares: "the share of sharers that someone shared from", reach_left_top5: "the share of sharers still reached after removing the 5 most re-shared users",
+    tweets_24h: "original tweets in the first 24 hours", share_24h: "the share of original tweets in the first 24 hours", hours_to_10: "hours from the first original tweet to the 10th",
+    hours_to_half: "hours until half of all original tweets", busiest_24h_share: "the share of original tweets in the busiest 24 hours"};
+  const STEPS = [["all", "All stories", ""], ["era", "Same era (2016 on)", "the age of the stories (many real ones are years older)"],
+    ["accounts", "+ no prolific accounts", "a few accounts that share almost everything"], ["size", "+ equal size", "story size"]];
+  const SHARES = new Set(["root_share", "share_beyond_hop1", "dominant_cluster_share", "top_user_reshare_share", "top_user_reach_share", "users_with_reshares", "reach_left_top5", "share_24h", "busiest_24h_share"]);
+  const lookup = () => {
+    if (!own) return "";
+    const opts = BELIEFS.map(([rq, title, , dir]) => `<optgroup label="${title}">${Object.keys(dir).filter(m => own.steps.some(r => r.metric === m)).map(m => `<option value="${m}">${NAMES[m]}</option>`).join("")}</optgroup>`).join("");
+    return `<div class="finding" id="lookup"><h2>Look up one measure: hypothesis test and what it means</h2>
+      <p>Pick any of the 22 measures. You get the hypothesis, the test result at each of the four fair steps, and a plain reading of the result. The tables below show every measure at the first step only.</p>
+      <div class="controls" style="margin:6px 0 12px"><label>Measure<select id="lookPick">${opts}</select></label></div><div id="lookOut"></div></div>`;
+  };
+  function renderLookup(m){
+    const [rq, title, belief, dir] = BELIEFS.find(b => m in b[3]), want = dir[m];
+    const rows = STEPS.map(([k, label, cause]) => ({k, label, cause, s: own.steps.find(r => r.metric === m && r.step === k)})).filter(r => r.s);
+    const first = rows[0].s, last = rows.at(-1), name = NAMES[m].toLowerCase(), cls = r => r.effect_r > 0 ? "fake" : "real";
+    const raw = (rq === "speed" ? D.speed?.all : D[rq]?.stats)?.find(s => s.metric === m);
+    const U = (first.effect_r + 1) / 2 * first.n_fake * first.n_real, nTests = Object.keys(dir).length, mag = r => (r = Math.abs(r)) < .1 ? "negligible" : r < .3 ? "small" : r < .5 ? "medium" : "large";
+    const verdict = s => s.significant ? `Higher for ${cls(s)}` : "No clear difference", sg = v => d3.format("+.2f")(v).replace("-", "−");
+    const agrees = s => s.significant && Math.sign(s.effect_r) === want;
+    const fv = v => SHARES.has(m) ? d3.format(".0%")(v) : Number.isInteger(+v) ? d3.format(",")(v) : fmt(v);
+    const say = s => s.significant ? `higher for ${cls(s)}` : "no clear difference";
+    let read = first.significant
+      ? `At first sight, ${name} is higher for ${cls(first)} stories (median ${fv(first.median_fake)} fake against ${fv(first.median_real)} real, a ${mag(first.effect_r)} gap). ${agrees(first) ? "That is the direction the belief predicts." : "That is the opposite of what the belief predicts."}`
+      : `At first sight there is no clear difference in ${name} (median ${fv(first.median_fake)} fake against ${fv(first.median_real)} real).`;
+    read += ` Step by step: ${rows.slice(1).map(x => `${x.label.replace("+ ", "")}, ${say(x.s)}`).join("; ")}.`;
+    if (last.s.significant)
+      read += ` After all four steps it is higher for ${cls(last.s)} (r ${sg(last.s.effect_r)}, ${mag(last.s.effect_r)}), so in this dataset it is a real difference between fake and real stories, ${agrees(last.s) ? "and it supports the belief on this measure." : "but it goes against the belief."}`;
+    else if (first.significant) {
+      const flipped = rows.some(x => x.s.significant && cls(x.s) !== cls(first));
+      const from = rows.find((x, i) => i > 0 && rows.slice(i).every(y => !y.s.significant));
+      read += ` After all four steps there is no clear difference (r ${sg(last.s.effect_r)}, p ${fmtP(last.s.p_holm)}). ` + (flipped
+        ? "The gap even changed direction along the way, so it is not a stable difference between fake and real news."
+        : `The gap disappears once we account for ${from.cause}, so that explains it rather than the news being fake.`);
+    } else read += " So this measure gives no support for the belief.";
+    if (last.s.n_fake < 60) read += ` Careful: the last step rests on only about ${Math.round(last.s.n_fake)} pairs of stories, so a gap there is easy to miss, and a single clear result is weak evidence.`;
+    $("#lookOut").innerHTML = `
+      <div class="two" style="margin:0;align-items:start;gap:24px"><div>
+        <p><b>What it measures:</b> ${DESC[m]}, per story.</p>
+        <p><b>Belief being tested:</b> ${belief}. On this measure it predicts ${want > 0 ? "<b>higher values for fake</b> stories" : "<b>lower values for fake</b> stories (higher for real)"}.</p>
+        <p><b>Null hypothesis H<sub>0</sub>:</b> a random fake story is as likely to score higher as lower than a random real story.<br><b>Alternative H<sub>1</sub>:</b> one group tends to score higher (two-sided, so a gap either way counts).</p>
+        <p><b>Test:</b> Mann–Whitney U at the 5% level, Holm-corrected across the ${nTests} measures for this question.${rq === "speed" ? " Speed uses stories with at least 10 original tweets." : ""}</p></div>
+      <table class="work"><thead><tr><th colspan="2">First step, all stories</th></tr></thead><tbody>
+        <tr><td>Stories</td><td class="num">${d3.format(",")(first.n_fake)} fake, ${d3.format(",")(first.n_real)} real</td></tr>
+        <tr><td>Median, fake / real</td><td class="num">${fv(first.median_fake)} / ${fv(first.median_real)}</td></tr>
+        <tr><td>U statistic</td><td class="num">${d3.format(",.0f")(U)}</td></tr>
+        <tr><td>Chance a fake story scores higher</td><td class="num">${d3.format(".0%")((first.effect_r + 1) / 2)}</td></tr>
+        <tr><td>p, then Holm-corrected</td><td class="num">${raw ? fmtP(raw.p) + " → " : ""}${fmtP(first.p_holm)}</td></tr>
+        <tr><td>Effect size r</td><td class="num">${sg(first.effect_r)} (${mag(first.effect_r)})</td></tr>
+        <tr><td>Decision at 5%</td><td class="verdict ${first.significant ? "yes" : "no"}">${first.significant ? "Reject H₀" : "Keep H₀"}</td></tr></tbody></table></div>
+      <h3 style="margin:16px 0 6px">The same test at each fair step</h3>
+      <table class="work"><thead><tr><th>Step</th><th>Fake stories</th><th>Real stories</th><th>Median fake / real</th><th>Effect r</th><th>p (Holm)</th><th>Result</th></tr></thead><tbody>${rows.map(({label, s}) =>
+        `<tr><td>${label}</td><td class="num">${d3.format(",")(Math.round(s.n_fake))}</td><td class="num">${d3.format(",")(Math.round(s.n_real))}</td><td class="num">${fv(s.median_fake)} / ${fv(s.median_real)}</td><td class="num">${sg(s.effect_r)}</td><td class="num">${fmtP(s.p_holm)}</td><td class="verdict ${s.significant ? "yes" : "no"}">${verdict(s)}</td></tr>`).join("")}</tbody></table>
+      <p class="hint" style="margin-top:6px">The equal-size step pairs stories of similar size 20 times at random: r is the average, p the median.</p>
+      <p style="margin-top:12px;background:#FFF3D6;border-radius:8px;padding:10px 14px"><b>What this means:</b> ${read}</p>`;
+  }
+  F.innerHTML = feedNote + lookup() + `
   <div class="finding"><h2>Do fake and real stories spread in different shapes?</h2>
     <p>Each measure is computed per story and compared with a two-sided Mann–Whitney test. Effect r runs from −1 to +1; positive means fake stories score higher. p-values are Holm-corrected across measures.</p>${era("rq1")}${table(D.rq1)}</div>
   <div class="finding"><h2>Does fake news travel through like-minded users?</h2>
@@ -668,6 +739,8 @@ function explore(D){
   <div class="finding"><h2>Can the first hops flag a fake story?</h2>
     <p>A logistic regression sees only the first hops of each cascade. Scores are ROC-AUC from 5-fold cross-validation repeated 5 times: 0.5 is guessing, 1.0 is perfect.</p>
     <table><thead><tr><th>What the model sees</th><th>Shape only</th><th>Shape + user similarity</th></tr></thead><tbody>${earlyRows}</tbody></table></div>`;
+
+  if ($("#lookPick")) { $("#lookPick").onchange = e => renderLookup(e.target.value); renderLookup($("#lookPick").value); }
 
   // ---------- dataset comparison ----------
   const DS = D.datasets || {}, P = DS.politifact, G = DS.gossipcop;
