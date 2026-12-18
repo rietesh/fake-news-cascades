@@ -55,6 +55,12 @@ svg.tree{width:100%;height:auto;display:block}
 .facts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:6px}
 .facts div{font-size:12px;color:var(--ink2)} .facts b{display:block;font:600 20px var(--serif);color:var(--ink)}
 .legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--ink2);margin-top:12px}
+.howto{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:14px}
+.howto>div{background:var(--panel);border-radius:10px;padding:14px 16px;font-size:14px;line-height:1.5;color:var(--ink2)}
+.howto h3{margin:0 0 8px;font-size:15px;color:var(--ink)} .howto p{margin:0 0 8px} .howto b{color:var(--ink)}
+.swatches{display:flex;flex-wrap:wrap;gap:4px 12px;margin:6px 0 8px;font-size:13px} .swatches i,.mixkey i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.mix{margin-top:10px;font-size:13px;color:var(--ink2)} .mix .bar{display:flex;height:14px;border-radius:4px;overflow:hidden;margin:4px 0;gap:1px;background:#fff}
+@media (max-width:900px){.howto{grid-template-columns:1fr}}
 .legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;vertical-align:-1px}
 .sim{display:grid;grid-template-columns:280px 1fr 340px;gap:18px;align-items:start}
 .sim .panel{background:var(--panel);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:14px}
@@ -119,10 +125,10 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
     <label><span>Showing hops 0–<span id="hopVal"></span></span><input type="range" id="hop" min="0" value="0"></label>
   </div>
   <div class="pair">
-    <div class="stage fake"><h2>Fake</h2><p class="sub" id="subFake"></p><svg class="tree" id="treeFake"></svg><div class="facts" id="factsFake"></div></div>
-    <div class="stage real"><h2>Real</h2><p class="sub" id="subReal"></p><svg class="tree" id="treeReal"></svg><div class="facts" id="factsReal"></div></div>
+    <div class="stage fake"><h2>Fake</h2><p class="sub" id="subFake"></p><svg class="tree" id="treeFake"></svg><div class="facts" id="factsFake"></div><div class="mix" id="mixFake"></div></div>
+    <div class="stage real"><h2>Real</h2><p class="sub" id="subReal"></p><svg class="tree" id="treeReal"></svg><div class="facts" id="factsReal"></div><div class="mix" id="mixReal"></div></div>
   </div>
-  <div class="legend" id="legend"></div>
+  <div class="howto" id="legend"></div>
 </section>
 
 <section id="simulate" hidden>
@@ -143,7 +149,7 @@ td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
       <p class="hint" id="simHint"></p>
     </div>
     <div class="stage"><svg class="tree" id="treeSim"></svg>
-      <div class="legend"><span><i style="background:var(--ink)"></i>Still reached</span><span><i style="background:#fff;border:2px solid var(--fake)"></i>Removed</span><span><i style="background:var(--gone);opacity:.4"></i>Cut off by a removal</span></div>
+      <div class="legend"><span><i style="background:var(--ink)"></i>Still reached</span><span><i style="background:#fff;border:2px solid var(--fake)"></i>Removed</span><span><i style="background:var(--gone);opacity:.4"></i>Cut off by a removal</span><span>Bigger dot = more people shared it from them</span></div>
     </div>
     <div class="panel">
       <div class="readout"><span>Users the story still reaches if every re-share happens (p = 1, as drawn)</span><b id="rReach"></b><span id="rReachD"></span></div>
@@ -455,11 +461,11 @@ function explore(D){
     const rad = i => i === 0 ? 10 : leaf + Math.sqrt(c.outdeg[i]) * 1.6;
     const nodes = svg.append("g").selectAll("circle").data(d3.range(c.n)).join("circle")
       .attr("cx", i => pos[i][0]).attr("cy", i => pos[i][1]).attr("r", rad)
-      .attr("fill", i => i === 0 ? "var(--ink)" : CLUSTER[c.cluster[i] % CLUSTER.length] || "var(--gone)")
-      .attr("stroke", "#fff").attr("stroke-width", .8)
+      .attr("fill", i => i === 0 ? "var(--ink)" : c.cluster[i] < 0 ? "#fff" : CLUSTER[c.cluster[i] % CLUSTER.length])
+      .attr("stroke", i => i && c.cluster[i] < 0 ? "#8A93A6" : "#fff").attr("stroke-width", i => i && c.cluster[i] < 0 ? 1.2 : .8)
       .style("cursor", onClick ? "pointer" : "default")
       .on("mousemove", (e, i) => { tip.style.opacity = 1; tip.style.left = e.clientX + 12 + "px"; tip.style.top = e.clientY + 12 + "px";
-        tip.textContent = i === 0 ? "The news story" : `User at hop ${c.depth[i]} · ${c.outdeg[i]} re-shares from them · reach ${c.reach[i] - 1}`; })
+        tip.textContent = i === 0 ? "The news story (centre)" : `User at hop ${c.depth[i]} · ${c.outdeg[i] === 1 ? "1 person" : c.outdeg[i] + " people"} shared it from them · ${c.reach[i] - 1} reached through them · ${c.cluster[i] >= 0 ? "preference group " + (c.cluster[i] + 1) : "group unknown"}`; })
       .on("mouseleave", () => tip.style.opacity = 0);
     if (onClick) nodes.on("click", (e, i) => onClick(i));
     return {links, nodes, rad};
@@ -479,11 +485,19 @@ function explore(D){
     el.innerHTML = [["Users", d3.format(",")(m.size)], ["Hops", String(m.depth)], ["Virality", m.structural_virality], ["Beyond hop 1", d3.format(".0%")(m.share_beyond_hop1)]]
       .map(([k, v]) => `<div><b>${typeof v === "string" ? v : fmt(v)}</b>${k}</div>`).join("");
   }
+  function mix(el, c){                         // which preference groups shared this story
+    const g = Array.from(c.cluster).slice(1), n = g.length, cnt = d3.rollup(g, v => v.length, x => x);
+    const parts = [...cnt].sort((a, b) => (a[0] < 0) - (b[0] < 0) || b[1] - a[1]);
+    const known = parts.filter(p => p[0] >= 0), top = known[0];
+    el.innerHTML = `<b style="color:var(--ink)">Who shared it, by preference group</b><div class="bar">` +
+      parts.map(([k, v]) => `<span style="flex:${v};background:${k < 0 ? "repeating-linear-gradient(45deg,#fff 0 3px,#C3CBD9 3px 5px)" : CLUSTER[k % CLUSTER.length]}" title="${k < 0 ? "Group unknown" : "Group " + (k + 1)}: ${v} of ${n} sharers"></span>`).join("") +
+      `</div>${top ? `Largest: group ${top[0] + 1}, ${d3.format(".0%")(top[1] / n)} of sharers. ${known.length} of ${D.meta.k_clusters} groups take part.` : "No group known for these sharers."}`;
+  }
   function renderCompare(){
     const f = byId.get($("#pickFake").value), r = byId.get($("#pickReal").value);
     views.f = {c: f, ...drawTree("#treeFake", f)}; views.r = {c: r, ...drawTree("#treeReal", r)};
     $("#subFake").textContent = `Story ${f.id}`; $("#subReal").textContent = `Story ${r.id}`;
-    facts($("#factsFake"), f); facts($("#factsReal"), r);
+    facts($("#factsFake"), f); facts($("#factsReal"), r); mix($("#mixFake"), f); mix($("#mixReal"), r);
     const maxH = Math.max(d3.max(f.depth), d3.max(r.depth));
     $("#hop").max = maxH; $("#hop").value = maxH; showHop(maxH);
   }
@@ -503,9 +517,28 @@ function explore(D){
   };
   $("#hop").oninput = e => { clearInterval(timer); showHop(+e.target.value); };
   $("#pickFake").onchange = $("#pickReal").onchange = renderCompare;
-  $("#legend").innerHTML = "<span>Node colour = user's preference group (from their past tweets). Node size = how many re-shared from them. Rings = hops from the story.</span>" +
-    d3.range(D.meta.k_clusters).map(k => `<span><i style="background:${CLUSTER[k % CLUSTER.length]}"></i>Group ${k + 1}</span>`).join("") +
-    (D.cascades.some(c => c.cluster.some((g, i) => i && g < 0)) ? `<span><i style="background:var(--gone)"></i>Unknown (same tweet history as another sharer)</span>` : "");
+  {  // how to read the trees: what the dots, lines, colours and sizes mean
+    const all = C.flatMap(c => Array.from(c.cluster).slice(1)), cnt = d3.rollup(all, v => v.length, g => g), pc = v => v > 0 && v < .005 ? "<1%" : d3.format(".0%")(v);
+    const unknown = cnt.get(-1) || 0;
+    const sizes = [0, 1, 4, 16].map(k => [k, 3.8 + Math.sqrt(k) * 1.6]);
+    $("#legend").innerHTML = `
+    <div><h3>Dots, lines and rings</h3>
+      <p><b>The dark dot in the centre is the news story.</b> Every other dot is one person who shared it on Twitter.</p>
+      <p><b>A line</b> joins a person to whoever they got the story from.</p>
+      <p><b>Rings are hops.</b> People on the first ring shared straight from the story. People on the second ring shared it from someone on the first ring, and so on.</p>
+      <p>Point at any dot to see its details.</p></div>
+    <div><h3>Colour: the person's preference group</h3>
+      <p>The dataset sums up each person's recent tweets as 300 numbers. We put people whose numbers are close into the same group (k-means, ${D.meta.k_clusters} groups). <b>Same colour = people who tweet about similar things.</b></p>
+      <div class="swatches">${d3.range(D.meta.k_clusters).map(k => `<span><i style="background:${CLUSTER[k % CLUSTER.length]}"></i>Group ${k + 1} · ${pc((cnt.get(k) || 0) / all.length)}</span>`).join("")}${unknown ? `<span><i style="background:#fff;border:1.5px solid #8A93A6;width:8px;height:8px"></i>Unknown · ${pc(unknown / all.length)}</span>` : ""}</div>
+      <p>The groups have no names. The data has no tweet text, so we can tell who is alike but not what each group is about. Percentages are each group's share of all sharers in ${({politifact: "PolitiFact", gossipcop: "GossipCop"})[D.meta.dataset] || "this dataset"}.</p>
+      <p><b>What to look for:</b> a tree mostly in one colour was passed on by like-minded people, an echo chamber. Many colours means a mixed audience.</p>
+      ${unknown ? `<p><b>Hollow dot = group unknown</b> (striped in the bar under each tree). The dataset gave these accounts the same tweet history as another sharer, usually because the account was deleted, so we can't tell their group.</p>` : ""}</div>
+    <div><h3>Size: how many people shared it from them</h3>
+      <svg viewBox="0 0 240 46" style="width:100%;max-width:300px;height:auto" role="img" aria-label="Dot sizes for 0, 1, 4 and 16 re-shares">${sizes.map(([k, rr], i) => `<circle cx="${30 + i * 60}" cy="16" r="${rr}" fill="#6B6F80"/><text x="${30 + i * 60}" y="42" text-anchor="middle" font-size="11" fill="var(--ink2)">${k} ${k === 1 ? "person" : "people"}</text>`).join("")}</svg>
+      <p><b>A bigger dot means more people shared the story from that person.</b> These are the spreaders. The smallest dots shared it, but nobody picked it up from them.</p>
+      <p>Very big stories draw every dot a little smaller, so the dots don't overlap. Compare sizes within one tree, not between trees.</p>
+      <p>On the Test interventions tab you can remove the big dots and see how much of the tree disappears.</p></div>`;
+  }
   renderCompare();
 
   // ---------- simulate tab ----------
